@@ -1,102 +1,132 @@
-import Image, { type ImageProps } from "next/image";
-import { Button } from "@repo/ui/button";
+"use client";
+
+import { FormEvent, useState } from "react";
 import styles from "./page.module.css";
 
-type Props = Omit<ImageProps, "src"> & {
-  srcLight: string;
-  srcDark: string;
-};
+type ProviderName = "http" | "codex" | "claude-code";
 
-const ThemeImage = (props: Props) => {
-  const { srcLight, srcDark, ...rest } = props;
+const providers: { label: string; value: ProviderName }[] = [
+  { label: "HTTP", value: "http" },
+  { label: "Codex", value: "codex" },
+  { label: "Claude Code", value: "claude-code" },
+];
 
-  return (
-    <>
-      <Image {...rest} src={srcLight} className="imgLight" />
-      <Image {...rest} src={srcDark} className="imgDark" />
-    </>
-  );
-};
+interface AskResponse {
+  answer?: string;
+  error?: string;
+  provider?: ProviderName;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  };
+}
 
 export default function Home() {
-  return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <ThemeImage
-          className={styles.logo}
-          srcLight="turborepo-dark.svg"
-          srcDark="turborepo-light.svg"
-          alt="Turborepo logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol>
-          <li>
-            Get started by editing <code>apps/web/app/page.tsx</code>
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+  const [question, setQuestion] = useState("");
+  const [provider, setProvider] = useState<ProviderName>("http");
+  const [answer, setAnswer] = useState("");
+  const [error, setError] = useState("");
+  const [usage, setUsage] = useState<AskResponse["usage"]>();
+  const [isLoading, setIsLoading] = useState(false);
 
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new/clone?demo-description=Learn+to+implement+a+monorepo+with+a+two+Next.js+sites+that+has+installed+three+local+packages.&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F4K8ZISWAzJ8X1504ca0zmC%2F0b21a1c6246add355e55816278ef54bc%2FBasic.png&demo-title=Monorepo+with+Turborepo&demo-url=https%3A%2F%2Fexamples-basic-web.vercel.sh%2F&from=templates&project-name=Monorepo+with+Turborepo&repository-name=monorepo-turborepo&repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fturborepo%2Ftree%2Fmain%2Fexamples%2Fbasic&root-directory=apps%2Fdocs&skippable-integrations=1&teamSlug=vercel&utm_source=create-turbo"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            href="https://turborepo.dev/docs?utm_source"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.secondary}
-          >
-            Read our docs
-          </a>
+  async function askQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const trimmedQuestion = question.trim();
+    if (!trimmedQuestion || isLoading) {
+      return;
+    }
+
+    setIsLoading(true);
+    setAnswer("");
+    setError("");
+    setUsage(undefined);
+
+    try {
+      const response = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: trimmedQuestion, provider }),
+      });
+      const data = (await response.json()) as AskResponse;
+
+      if (!response.ok) {
+        setError(data.error ?? "The provider returned an error.");
+        return;
+      }
+
+      setAnswer(data.answer ?? "");
+      setUsage(data.usage);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to reach the app server.");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  const canSend = question.trim().length > 0 && !isLoading;
+
+  return (
+    <main className={styles.page}>
+      <section className={styles.shell}>
+        <div className={styles.header}>
+          <p className={styles.kicker}>LLM Experiments</p>
+          <h1>Ask a question</h1>
         </div>
-        <Button className={styles.secondary} variant="outline">
-          Open alert
-        </Button>
-      </main>
-      <footer className={styles.footer}>
-        <a
-          href="https://vercel.com/templates?search=turborepo&utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
+
+        <form className={styles.form} onSubmit={askQuestion}>
+          <div className={styles.providerGroup} role="radiogroup" aria-label="LLM provider">
+            {providers.map((option) => (
+              <label
+                className={
+                  option.value === provider
+                    ? `${styles.providerOption} ${styles.providerOptionActive}`
+                    : styles.providerOption
+                }
+                key={option.value}
+              >
+                <input
+                  checked={option.value === provider}
+                  name="provider"
+                  onChange={() => setProvider(option.value)}
+                  type="radio"
+                  value={option.value}
+                />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+
+          <label className={styles.questionLabel} htmlFor="question">
+            Question
+          </label>
+          <textarea
+            className={styles.questionInput}
+            id="question"
+            onChange={(event) => setQuestion(event.target.value)}
+            placeholder="What would you like to ask?"
+            rows={7}
+            value={question}
           />
-          Examples
-        </a>
-        <a
-          href="https://turborepo.dev?utm_source=create-turbo"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to turborepo.dev →
-        </a>
-      </footer>
-    </div>
+
+          <button className={styles.submitButton} disabled={!canSend} type="submit">
+            {isLoading ? "Waiting for response..." : "Send question"}
+          </button>
+        </form>
+
+        <section className={styles.responsePanel} aria-live="polite">
+          <div className={styles.responseHeader}>
+            <h2>Response</h2>
+            {usage?.totalTokens ? <span>{usage.totalTokens} tokens</span> : null}
+          </div>
+          {error ? <p className={styles.error}>{error}</p> : null}
+          {answer ? <p className={styles.answer}>{answer}</p> : null}
+          {!answer && !error ? (
+            <p className={styles.empty}>The selected provider will answer here.</p>
+          ) : null}
+        </section>
+      </section>
+    </main>
   );
-}
+};
