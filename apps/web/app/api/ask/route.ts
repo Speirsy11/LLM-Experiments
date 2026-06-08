@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { NextResponse } from "next/server";
+import { env } from "../../../env";
 
 export const runtime = "nodejs";
 
@@ -71,22 +72,37 @@ async function askProvider(provider: ProviderName, question: string): Promise<Pr
 }
 
 async function askHttpProvider(question: string): Promise<ProviderResponse> {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const openRouterApiKey = env.OPENROUTER_API_KEY;
+  const openAiApiKey = env.OPENAI_API_KEY;
+  const provider = openRouterApiKey
+    ? {
+        apiKey: openRouterApiKey,
+        endpoint: "https://openrouter.ai/api/v1/chat/completions",
+        body: {
+          model: "openrouter/auto",
+          messages: [{ role: "user", content: question }],
+        },
+      }
+    : {
+        apiKey: openAiApiKey,
+        endpoint: "https://api.openai.com/v1/responses",
+        body: {
+          model: "gpt-5.5",
+          input: [{ role: "user", content: question }],
+        },
+      };
 
-  if (!apiKey) {
-    throw new Error("OPENAI_API_KEY is required for the HTTP provider.");
+  if (!provider.apiKey) {
+    throw new Error("OPENROUTER_API_KEY or OPENAI_API_KEY is required for the HTTP provider.");
   }
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
+  const response = await fetch(provider.endpoint, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${apiKey}`,
+      authorization: `Bearer ${provider.apiKey}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({
-      model: "gpt-5.5",
-      input: [{ role: "user", content: question }],
-    }),
+    body: JSON.stringify(provider.body),
   });
   const text = await response.text();
   const json = parseJsonRecord(text);
@@ -188,6 +204,14 @@ function outputText(record: Record<string, unknown> | undefined): string {
     return direct;
   }
 
+  const choices = Array.isArray(record.choices) ? record.choices : [];
+  const firstChoice = choices.find(isRecord);
+  const message = isRecord(firstChoice?.message) ? firstChoice.message : undefined;
+
+  if (message) {
+    return stringValue(message.content) ?? "";
+  }
+
   const output = Array.isArray(record.output) ? record.output : [];
 
   return output
@@ -215,8 +239,10 @@ function usageFromUnknown(value: unknown): ProviderResponse["usage"] {
   }
 
   return {
-    inputTokens: numberValue(value.input_tokens ?? value.inputTokens),
-    outputTokens: numberValue(value.output_tokens ?? value.outputTokens),
+    inputTokens: numberValue(value.input_tokens ?? value.inputTokens ?? value.prompt_tokens),
+    outputTokens: numberValue(
+      value.output_tokens ?? value.outputTokens ?? value.completion_tokens,
+    ),
     totalTokens: numberValue(value.total_tokens ?? value.totalTokens),
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ClaudeCodeLLMProvider, CodexLLMProvider } from "../src/providers/cli.js";
+import { HttpLLMProvider } from "../src/providers/http.js";
 import { type ProcessRunRequest } from "../src/providers/process.js";
 
 describe("CLI provider command construction", () => {
@@ -68,5 +69,125 @@ describe("CLI provider command construction", () => {
     expect(calls[0]?.args).toContain("--output-format");
     expect(calls[0]?.args).toContain("--resume");
     expect(calls[0]?.args).toContain("s1");
+  });
+});
+
+describe("HTTP provider", () => {
+  test("OpenRouter uses chat completions with OpenRouter defaults", async () => {
+    const previousKey = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = "sk-or-test";
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const provider = new HttpLLMProvider({
+      provider: "openrouter",
+      fetcher: async (input, init) => {
+        calls.push({ url: String(input), init: init ?? {} });
+        return new Response(
+          JSON.stringify({
+            id: "cmpl_1",
+            choices: [{ message: { role: "assistant", content: "ok" } }],
+            usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+          }),
+        );
+      },
+    });
+
+    try {
+      const result = await provider.runTurn({
+        messages: [{ role: "user", content: "hello" }],
+      });
+
+      expect(result.ok).toBe(true);
+      expect(calls[0]?.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+      expect((calls[0]?.init.headers as Record<string, string>).authorization).toBe(
+        "Bearer sk-or-test",
+      );
+
+      const body = JSON.parse(String(calls[0]?.init.body)) as Record<string, unknown>;
+      expect(body.model).toBe("openrouter/auto");
+      expect(body.messages).toEqual([{ role: "user", content: "hello" }]);
+    } finally {
+      if (previousKey === undefined) {
+        delete process.env.OPENROUTER_API_KEY;
+      } else {
+        process.env.OPENROUTER_API_KEY = previousKey;
+      }
+    }
+  });
+
+  test("OpenRouter model and tool calls use chat completions format", async () => {
+    let requestBody: Record<string, unknown> | undefined;
+    const provider = new HttpLLMProvider({
+      provider: "openrouter",
+      apiKey: "sk-or-test",
+      fetcher: async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          JSON.stringify({
+            id: "cmpl_2",
+            choices: [
+              {
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call_1",
+                      type: "function",
+                      function: {
+                        name: "lookup",
+                        arguments: "{\"query\":\"docs\"}",
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        );
+      },
+    });
+
+    const result = await provider.runTurn({
+      messages: [{ role: "user", content: "find docs" }],
+      model: "openai/gpt-5.2",
+      tools: [
+        {
+          name: "lookup",
+          description: "Look up a document.",
+          parameters: {
+            type: "object",
+            properties: { query: { type: "string" } },
+          },
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+
+    if (!result.ok) {
+      return;
+    }
+
+    expect(requestBody?.model).toBe("openai/gpt-5.2");
+    expect(requestBody?.tools).toEqual([
+      {
+        type: "function",
+        function: {
+          name: "lookup",
+          description: "Look up a document.",
+          parameters: {
+            type: "object",
+            properties: { query: { type: "string" } },
+          },
+        },
+      },
+    ]);
+    expect(result.value.toolCalls).toEqual([
+      {
+        id: "call_1",
+        name: "lookup",
+        arguments: { query: "docs" },
+      },
+    ]);
   });
 });
